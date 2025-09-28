@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SAI Live Talent Dashboard</title>
+    <style>
+        html, body {
+            margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background-color: #f0f2f5; color: #333;
+        }
+        .header {
+            background-color: #ffffff;
+            text-align: center; padding: 20px;
+            border-bottom: 4px solid #ff9933; /* Saffron */
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 { font-size: 2.5rem; color: #138808; /* Green */ margin: 0; }
+        #status { font-size: 1.2rem; margin-top: 10px; font-weight: 500; }
+        
+        .table-container {
+            padding: 30px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background-color: #fff;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        
+        th, td {
+            padding: 15px 20px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+
+        thead th {
+            background-color: #000080; /* Navy Blue */
+            color: white;
+            font-size: 1.1rem;
+        }
+
+        tbody tr:nth-child(even) {
+            background-color: #f9f9f9;
+        }
+        
+        tbody tr:hover {
+            background-color: #e9efff;
+        }
+
+        .count-cell {
+            font-size: 1.8rem;
+            font-weight: bold;
+            color: #138808;
+            text-align: center;
+        }
+
+        .connected { color: #28a745; }
+        .connecting { color: #ffc107; }
+        .disconnected, .error { color: #dc3545; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>SAI Live Talent Dashboard</h1>
+        <p id="status" class="connecting">Connecting to server...</p>
+    </div>
+    
+    <div class="table-container">
+        <table>
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Age</th>
+                    <th>Gender</th>
+                    <th>State</th>
+                    <th>District</th>
+                    <th style="text-align: center;">Push-Up Count</th>
+                </tr>
+            </thead>
+            <tbody id="dashboard-table-body">
+                <!-- Athlete rows will be dynamically inserted here -->
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+        const WEBSOCKET_URL = 'ws://localhost:8080/ws/session';
+        const tableBody = document.getElementById('dashboard-table-body');
+        const statusEl = document.getElementById('status');
+        let websocket;
+
+        function setupWebSocket() {
+            websocket = new WebSocket(WEBSOCKET_URL);
+
+            websocket.onopen = () => {
+                statusEl.textContent = 'Connected and listening for live assessments...';
+                statusEl.className = 'connected';
+            };
+
+            websocket.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.athlete && data.metrics) {
+                        updateDashboard(data.athlete, data.metrics);
+                    }
+                } catch (error) {
+                    console.error('Error parsing incoming message:', error);
+                }
+            };
+
+            websocket.onclose = () => {
+                statusEl.textContent = 'Disconnected from server. Attempting to reconnect...';
+                statusEl.className = 'disconnected';
+                setTimeout(setupWebSocket, 3000); // Attempt to reconnect every 3 seconds
+            };
+
+            websocket.onerror = (error) => {
+                statusEl.textContent = 'Connection Error';
+                statusEl.className = 'error';
+                console.error('WebSocket Error:', error);
+            };
+        }
+
+        function updateDashboard(athlete, metrics) {
+            // Use Aadhaar as the unique ID for each table row
+            const rowId = `athlete-${athlete.aadhar}`;
+            let row = document.getElementById(rowId);
+
+            // If a row for this athlete doesn't exist, create it
+            if (!row) {
+                row = document.createElement('tr');
+                row.id = rowId;
+                // Create all the cells for the new row
+                row.innerHTML = `
+                    <td>${athlete.name}</td>
+                    <td>${athlete.age}</td>
+                    <td>${athlete.gender}</td>
+                    <td>${athlete.state}</td>
+                    <td>${athlete.district}</td>
+                    <td class="count-cell" data-testid="count-cell">${metrics.pushupCount}</td>
+                `;
+                tableBody.appendChild(row);
+            } else {
+                // If the row already exists, just update the push-up count
+                const countCell = row.querySelector('[data-testid="count-cell"]');
+                countCell.textContent = metrics.pushupCount;
+            }
+        }
+        
+        // Initial setup
+        setupWebSocket();
+    </script>
+</body>
+</html>
+

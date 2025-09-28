@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <title>SIH AI Fitness Assessment</title>
+  <!-- AI Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-converter"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.4.0/p5.js"></script>
+
+  <style>
+    /* General Styles */
+    html, body {
+      margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: #282c34; color: white; text-align: center;
+    }
+    .container { display: flex; flex-direction: column; align-items: center; padding: 20px; gap: 15px; }
+    h1 { font-size: 2.5rem; color: #61dafb; }
+    .hidden { display: none !important; }
+
+    /* Login Form */
+    #login-view {
+        background-color: #3a3f4a; padding: 30px; border-radius: 10px;
+        width: 100%; max-width: 500px; display: flex; flex-direction: column; gap: 15px;
+    }
+    .form-group { text-align: left; }
+    .form-group label { display: block; margin-bottom: 5px; font-weight: bold; }
+    .form-group input, .form-group select {
+        width: 100%; padding: 10px; border-radius: 5px; border: 1px solid #555;
+        background-color: #282c34; color: white; font-size: 1rem; box-sizing: border-box;
+    }
+
+    /* Test View */
+    .video-container {
+      border: 4px solid #61dafb; border-radius: 20px; overflow: hidden;
+      width: 640px; height: 480px; box-shadow: 0 8px 16px rgba(0, 0, 0, 0.4);
+      position: relative; background-color: #000;
+    }
+    #uploaded-video {
+        position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+        transform: scaleX(-1); /* Mirror effect */
+    }
+    #canvas-container {
+        position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    }
+
+
+    /* Controls & Metrics */
+    .controls, .metrics {
+      background-color: #3a3f4a; padding: 15px; border-radius: 10px;
+      width: 640px; display: flex; justify-content: space-around; align-items: center; gap: 10px;
+    }
+    .metric-card h2 { margin: 0; font-size: 1.5rem; color: #61dafb; }
+    .metric-value { margin: 0; font-size: 4rem; font-weight: bold; }
+    .button {
+        background-color: #61dafb; color: #282c34; border: none; padding: 15px 25px;
+        font-size: 1.1rem; font-weight: bold; border-radius: 8px; cursor: pointer;
+        transition: background-color 0.3s, opacity 0.3s;
+    }
+    .button:hover { background-color: #88eaff; }
+    .button:disabled { background-color: #555; cursor: not-allowed; opacity: 0.7; }
+    
+    #status { font-size: 1.2rem; }
+    .connected { color: #4caf50; }
+    .connecting { color: #ffeb3b; }
+    .disconnected, .error { color: #f44336; }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h1>Project KIRTI - AI Fitness Assessment</h1>
+    <p id="status" class="connecting">Connecting to server...</p>
+
+    <!-- Login View -->
+    <div id="login-view">
+        <h2>Athlete Registration</h2>
+        <form id="login-form">
+            <div class="form-group"><label for="name">Full Name</label><input type="text" id="name" required></div>
+            <div class="form-group"><label for="aadhar">Aadhaar Number</label><input type="text" id="aadhar" pattern="\d{12}" title="12-digit Aadhaar number" required></div>
+            <div class="form-group"><label for="age">Age</label><input type="number" id="age" required></div>
+            <div class="form-group"><label for="gender">Gender</label><select id="gender" required><option value="">Select</option><option value="Male">Male</option><option value="Female">Female</option></select></div>
+            <div class="form-group"><label for="state">State</label><input type="text" id="state" required></div>
+            <div class="form-group"><label for="district">District</label><input type="text" id="district" required></div>
+            <div class="form-group"><label for="phone">Phone Number</label><input type="tel" id="phone" pattern="\d{10}" title="10-digit phone number" required></div>
+            <button type="submit" class="button" style="width: 100%; margin-top: 10px;">Start Assessment</button>
+        </form>
+    </div>
+
+    <!-- Test View (Initially Hidden) -->
+    <div id="test-view" class="hidden">
+        <div class="video-container">
+            <div id="canvas-container"></div>
+            <video id="uploaded-video" class="hidden" width="640" height="480" controls playsinline></video>
+        </div>
+        <div class="controls">
+            <input type="file" id="video-upload" accept="video/*" class="hidden">
+            <button id="live-btn" class="button">Start Live Test</button>
+            <button id="upload-btn" class="button">Upload Video Test</button>
+            <button id="stop-btn" class="button" disabled>Stop Test</button>
+        </div>
+        <div class="metrics">
+            <div class="metric-card">
+                <h2>Push-Up Count</h2>
+                <p id="reps-counter" class="metric-value">0</p>
+            </div>
+        </div>
+    </div>
+  </div>
+
+  <script>
+    // --- State and Config ---
+    const WEBSOCKET_URL = 'ws://localhost:8080/ws/session';
+    let websocket, detector, poses, liveVideo;
+    let uploadedVideoElement;
+    
+    let reps = 0, upPosition = false, downPosition = false;
+    let isAnalyzing = false;
+    let currentMode = null; // 'live' or 'upload'
+    let animationFrameId;
+    let currentUser = null;
+
+    // --- HTML Elements ---
+    const loginView = document.getElementById('login-view');
+    const testView = document.getElementById('test-view');
+    const loginForm = document.getElementById('login-form');
+    const uploadedVideoEl = document.getElementById('uploaded-video');
+    const videoUploadInput = document.getElementById('video-upload');
+    const liveBtn = document.getElementById('live-btn');
+    const uploadBtn = document.getElementById('upload-btn');
+    const stopBtn = document.getElementById('stop-btn');
+    const repsCounter = document.getElementById('reps-counter');
+    const statusEl = document.getElementById('status');
+    
+    // --- p5.js setup function (replaces main) ---
+    async function setup() {
+      const canvas = createCanvas(640, 480);
+      canvas.parent('canvas-container');
+      
+      liveVideo = createCapture(VIDEO);
+      liveVideo.size(640, 480);
+      liveVideo.hide();
+
+      await initializeAI();
+      setupWebSocket();
+
+      // --- Event Listeners ---
+      loginForm.onsubmit = handleLogin;
+      liveBtn.onclick = startLiveTest;
+      uploadBtn.onclick = () => videoUploadInput.click();
+      videoUploadInput.onchange = handleVideoUpload;
+      stopBtn.onclick = stopTest;
+    }
+
+    function handleLogin(event) {
+        event.preventDefault();
+        currentUser = {
+            name: document.getElementById('name').value, aadhar: document.getElementById('aadhar').value,
+            age: document.getElementById('age').value, gender: document.getElementById('gender').value,
+            state: document.getElementById('state').value, district: document.getElementById('district').value,
+            phone: document.getElementById('phone').value,
+        };
+        loginView.classList.add('hidden');
+        testView.classList.remove('hidden');
+    }
+
+    async function initializeAI() {
+      const detectorConfig = { modelType: poseDetection.movenet.modelType.SINGLEPOSE_THUNDER };
+      detector = await poseDetection.createDetector(poseDetection.SupportedModels.MoveNet, detectorConfig);
+      statusEl.textContent = 'AI Model Loaded. Please register to start.';
+    }
+
+    function setupWebSocket() {
+      websocket = new WebSocket(WEBSOCKET_URL);
+      websocket.onopen = () => { statusEl.textContent = 'Connected. Please register to start.'; statusEl.className = 'connected'; };
+      websocket.onclose = () => { statusEl.textContent = 'Disconnected'; statusEl.className = 'disconnected'; };
+      websocket.onerror = () => { statusEl.textContent = 'Connection Error'; statusEl.className = 'error'; };
+    }
+
+    function startLiveTest() {
+        currentMode = 'live';
+        uploadedVideoEl.classList.add('hidden');
+        startAnalysis();
+    }
+
+    function handleVideoUpload(event) {
+        const file = event.target.files[0];
+        if (file) {
+            currentMode = 'upload';
+            const url = URL.createObjectURL(file);
+            uploadedVideoEl.src = url;
+            uploadedVideoEl.classList.remove('hidden');
+            startAnalysis();
+        }
+    }
+
+    function startAnalysis() {
+        if (!detector) { alert('AI Model not loaded yet. Please wait.'); return; }
+        reps = 0; repsCounter.textContent = '0';
+        isAnalyzing = true;
+        liveBtn.disabled = true; uploadBtn.disabled = true; stopBtn.disabled = false;
+        if (currentMode === 'upload') { uploadedVideoEl.play(); }
+        getPosesLoop();
+    }
+
+    function stopTest() {
+        isAnalyzing = false;
+        if (animationFrameId) { cancelAnimationFrame(animationFrameId); }
+        if (currentMode === 'upload') { uploadedVideoEl.pause(); uploadedVideoEl.currentTime = 0; }
+        liveBtn.disabled = false; uploadBtn.disabled = false; stopBtn.disabled = true;
+    }
+
+    async function getPosesLoop() {
+        if (!isAnalyzing) return;
+        
+        let videoSource = currentMode === 'live' ? liveVideo.elt : uploadedVideoEl;
+        
+        if (videoSource && (currentMode === 'live' || !videoSource.paused)) {
+            poses = await detector.estimatePoses(videoSource);
+            if (poses && poses.length > 0) {
+              processPushup(poses[0]);
+            }
+        }
+        animationFrameId = requestAnimationFrame(getPosesLoop);
+    }
+
+    // --- p5.js Draw Loop ---
+    function draw() {
+        if (isAnalyzing) {
+            translate(width, 0);
+            scale(-1, 1);
+            if (currentMode === 'live') {
+                image(liveVideo, 0, 0, 640, 480);
+            } else {
+                image(uploadedVideoEl, 0, 0, 640, 480);
+            }
+
+            if (poses && poses.length > 0) {
+                drawSkeleton(poses[0]);
+            }
+        } else {
+            background(0); // Show black background when not analyzing
+        }
+    }
+    
+    function processPushup(pose) {
+      const leftShoulder = pose.keypoints[5], leftElbow = pose.keypoints[7], leftWrist = pose.keypoints[9];
+      let newReps = reps;
+      if (leftShoulder.score > 0.3 && leftElbow.score > 0.3 && leftWrist.score > 0.3) {
+        const angle = getAngle(leftShoulder, leftElbow, leftWrist);
+        if (angle > 160) { if (downPosition) newReps++; upPosition = true; downPosition = false; }
+        if (angle < 90) { downPosition = true; upPosition = false; }
+      }
+      if (newReps !== reps) { reps = newReps; repsCounter.textContent = reps; sendMetrics(); }
+    }
+    
+    function sendMetrics() {
+        if (websocket && websocket.readyState === WebSocket.OPEN) {
+            const payload = {
+                athlete: currentUser,
+                metrics: { pushupCount: reps, exercise: 'Push-Up', mode: currentMode }
+            };
+            websocket.send(JSON.stringify(payload));
+        }
+    }
+
+    function getAngle(p1, p2, p3) {
+      const angle = (Math.atan2(p3.y - p2.y, p3.x - p2.x) - Math.atan2(p1.y - p2.y, p1.x - p2.x)) * (180 / Math.PI);
+      return Math.abs(angle);
+    }
+
+    function drawSkeleton(pose) {
+        stroke('lime'); strokeWeight(3);
+        const edges = [[5, 7], [7, 9], [6, 8], [8, 10], [5, 6], [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
+        for (const [start, end] of edges) {
+            const p1 = pose.keypoints[start], p2 = pose.keypoints[end];
+            if (p1.score > 0.3 && p2.score > 0.3) {
+                line(p1.x, p1.y, p2.x, p2.y);
+            }
+        }
+    }
+  </script>
+</body>
+</html>
+
